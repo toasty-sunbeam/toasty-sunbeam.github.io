@@ -134,8 +134,8 @@ html[data-theme='light'] .deco-sunbeam {
 	font-size: clamp(2rem, 7vw, 3rem);
 	font-weight: 300;
 	line-height: 1.05;
-	color: var(--deco-metal-em);
-	text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+	color: var(--deco-masthead-ink);
+	text-shadow: var(--deco-masthead-shadow);
 	/* The name sizes itself to this column, which is anywhere from 200 to
 	   300px wide beside the posts. */
 	container-type: inline-size;

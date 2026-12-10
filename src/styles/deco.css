@@ -99,6 +99,8 @@ body.deco-body {
 	--deco-rays: none;
 	--deco-grid: rgba(241, 231, 212, 0.035);
 	--deco-masthead-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+	/* The name: brass on ink, where the sunbeams make it read as lit metal. */
+	--deco-masthead-ink: var(--deco-metal-em);
 
 	background-color: var(--deco-ground);
 	color: var(--deco-text);
@@ -183,6 +185,9 @@ body.deco-body::before {
 	   vanish on cream. */
 	--deco-grid: rgba(27, 37, 48, 0.055);
 	--deco-masthead-shadow: none;
+	/* On paper, brass lettering under the gold glint read as gilded; the
+	   name is printed in ink and the gold stays on the rules. */
+	--deco-masthead-ink: var(--deco-text);
 	}
 }
 
@@ -227,6 +232,9 @@ html[data-theme='light'] body.deco-body {
 	   vanish on cream. */
 	--deco-grid: rgba(27, 37, 48, 0.055);
 	--deco-masthead-shadow: none;
+	/* On paper, brass lettering under the gold glint read as gilded; the
+	   name is printed in ink and the gold stays on the rules. */
+	--deco-masthead-ink: var(--deco-text);
 }
 
 /* =====================================================================
