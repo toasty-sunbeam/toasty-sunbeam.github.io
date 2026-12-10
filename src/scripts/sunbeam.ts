@@ -58,10 +58,9 @@ const MAX_BOXES = 32;
 // height: enough that a quick flick doesn't outrun the next redraw.
 const OVERSCAN = 0.5;
 
-// The light is soft and the shader isn't cheap, so it's drawn at one canvas
-// pixel per CSS pixel even on a dense display, and the drift and dust, which
-// are slow, are animated at 30fps. Neither affects scrolling, which the
-// browser does on its own.
+// The light is soft, so it's drawn at one canvas pixel per CSS pixel even on
+// a dense display, and the drift and dust, which are slow, are animated at
+// 30fps. Neither affects scrolling, which the browser does on its own.
 const RESOLUTION = 1;
 const FRAME_MS = 1000 / 30;
 
@@ -71,7 +70,22 @@ void main() {
 	gl_Position = vec4(aPosition, 0.0, 1.0);
 }`;
 
-const FRAGMENT = `
+// The work is split in two, because almost none of it changes from one frame
+// to the next. The light pass works out the shafts, every box's shadow and
+// the sunlit edges -- the expensive part, a few dozen noise lookups and a
+// loop over the boxes per pixel -- and keeps the result in a texture. It only
+// runs again when something it depends on moves: a box, the canvas, the
+// window, the scheme. The frame pass runs at 30fps on top of that and adds
+// what does move, the haze drifting through and the dust caught in it, for
+// the price of one texture read and a little noise.
+//
+// The texture holds, per pixel:
+//   r  the light reaching the paper, before the haze  (scaled by 1/PACK)
+//   g  how deep in shadow it is
+//   b  the sunlit-edge glow, before the haze          (scaled by 1/PACK)
+//   a  how much of a shaft is here and unshadowed, for the dust
+
+const COMMON = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
@@ -79,25 +93,13 @@ precision mediump float;
 #endif
 
 #define MAX_BOXES ${MAX_BOXES}
+#define PACK 1.5
 
 uniform vec2 uResolution;  // device pixels
 uniform float uScale;      // device pixels per CSS pixel
-uniform float uTime;
 uniform vec2 uSize;        // viewport, CSS px
 uniform vec2 uOffset;      // where the canvas's top left is on the page
 uniform vec2 uDir;         // unit vector the light travels along, y down
-uniform vec4 uBoxes[MAX_BOXES]; // left, top, right, bottom, page px
-uniform int uBoxCount;
-uniform float uShadowReach; // how far a shadow carries before it's filled in
-uniform float uShade;      // deepest ambient shade; nothing on ink
-uniform vec3 uShadeColor;
-uniform float uLit;        // how much light a shaft lays down
-uniform vec3 uLitColor;
-uniform float uShadow;     // extra darkness laid down in a box's shadow
-uniform vec3 uShadowColor;
-uniform float uMoteLift;   // which way a mote carries, away from the ground
-uniform float uGlow;       // how bright a sunlit edge gets
-uniform vec3 uGlowColor;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -121,6 +123,18 @@ float fbm(vec2 p) {
 	}
 	return v;
 }
+
+// gl_FragCoord is in device pixels and bottom up; everything else is measured
+// from the layout, in CSS pixels, top down, on the page.
+vec2 pagePoint() {
+	return vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y) / uScale + uOffset;
+}
+`;
+
+const LIGHT = `${COMMON}
+uniform vec4 uBoxes[MAX_BOXES]; // left, top, right, bottom, page px
+uniform int uBoxCount;
+uniform float uShadowReach; // how far a shadow carries before it's filled in
 
 // How much of the sun one box hides from p. 0 when p is clear of it.
 float occlusion(vec2 p, vec4 box, vec2 perp) {
@@ -183,10 +197,7 @@ float rim(vec2 p, vec4 box) {
 }
 
 void main() {
-	// gl_FragCoord is in device pixels; everything else here is measured from
-	// the layout, in CSS pixels. Convert once, up front.
-	// And then onto the page: from here on, p is a point on the page.
-	vec2 p = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y) / uScale + uOffset;
+	vec2 p = pagePoint();
 	vec2 perp = vec2(-uDir.y, uDir.x);
 
 	// In the light's own frame, from the top right of the page: across picks
@@ -194,21 +205,18 @@ void main() {
 	vec2 origin = vec2(uSize.x, 0.0);
 	float across = dot(p - origin, perp);
 	float along = dot(p - origin, uDir);
-	float span = length(uSize);
 
 	// The shafts. Whatever the light came through had an uneven run of gaps,
 	// so the bands are noise across the beam held steady along it: a coarse
 	// layer for the big gaps and a finer one that splits them into several.
 	float coarse = fbm(vec2(across * 0.006 + 11.0, along * 0.0006));
-	float fine = fbm(vec2(across * 0.028 + 3.0, along * 0.0015 + uTime * 0.004));
+	float fine = fbm(vec2(across * 0.028 + 3.0, along * 0.0015));
 	float gaps = smoothstep(0.42, 0.62, coarse) * (0.55 + 0.45 * smoothstep(0.35, 0.65, fine));
 	// Thin bright streaks inside each band, from the edges of the slats.
-	float streak = 0.7 + 0.5 * pow(fbm(vec2(across * 0.11, along * 0.002 + uTime * 0.01)), 1.6);
-	// Haze drifting through, coarser and slower.
-	float haze = 0.8 + 0.2 * fbm(vec2(across * 0.004 + 5.0, along * 0.003 - uTime * 0.05));
+	float streak = 0.7 + 0.5 * pow(fbm(vec2(across * 0.11, along * 0.002)), 1.6);
 	// A floor of direct light under the shafts, so a box's shadow still reads
 	// between them rather than only where a band happens to cross it.
-	float shaft = clamp((0.2 + 0.85 * gaps * streak) * haze, 0.0, 1.0);
+	float shaft = 0.2 + 0.85 * gaps * streak;
 
 	// The boxes. Their tops are lit like everything else; it's only the paper
 	// around them that takes their shadows, so on a box there's nothing more
@@ -227,26 +235,64 @@ void main() {
 		if (!onTop) shadow = 1.0 - (1.0 - shadow) * (1.0 - occlusion(p, box, perp));
 	}
 	if (onTop) shadow = 0.0;
-	float glint = clamp(edge * shaft * (1.0 - shadow), 0.0, 1.0);
+	float clear = 1.0 - shadow;
 
-	float lit = shaft * (1.0 - shadow);
+	gl_FragColor = vec4(
+		shaft * clear / PACK,
+		shadow,
+		clamp(edge * shaft * clear / PACK, 0.0, 1.0),
+		gaps * clear);
+}`;
+
+const FRAME = `${COMMON}
+uniform sampler2D uLight;
+uniform float uTime;
+uniform float uShade;      // deepest ambient shade; nothing on ink
+uniform vec3 uShadeColor;
+uniform float uLit;        // how much light a shaft lays down
+uniform vec3 uLitColor;
+uniform float uShadow;     // extra darkness laid down in a box's shadow
+uniform vec3 uShadowColor;
+uniform float uMoteLift;   // which way a mote carries, away from the ground
+uniform float uGlow;       // how bright a sunlit edge gets
+uniform vec3 uGlowColor;
+
+// The haze is broad and soft, so two octaves are plenty.
+float haze2(vec2 p) {
+	return 0.5 * noise(p) + 0.25 * noise(p * 2.03);
+}
+
+void main() {
+	vec4 light = texture2D(uLight, gl_FragCoord.xy / uResolution);
+	vec2 p = pagePoint();
+	vec2 perp = vec2(-uDir.y, uDir.x);
+	vec2 origin = vec2(uSize.x, 0.0);
+	float across = dot(p - origin, perp);
+	float along = dot(p - origin, uDir);
+
+	// Haze drifting through the shafts, coarse and slow.
+	float haze = 0.8 + 0.2 * haze2(vec2(across * 0.004 + 5.0, along * 0.003 - uTime * 0.05)) / 0.75;
+	float lit = clamp(light.r * PACK * haze, 0.0, 1.0);
+	float shadow = light.g;
+	float glint = clamp(light.b * PACK * haze, 0.0, 1.0);
 
 	// Dust caught in the light, drifting across it.
 	float motes = 0.0;
-	vec2 dp = p * 0.05 + vec2(uTime * 0.05, -uTime * 0.017);
-	vec2 cell = floor(dp);
-	vec2 frac = fract(dp);
-	float seed = hash(cell);
-	if (seed > 0.94) {
-		vec2 at = vec2(hash(cell + 1.7), hash(cell + 3.3));
-		motes = smoothstep(0.15, 0.0, length(frac - at))
-			* (0.45 + 0.55 * sin(uTime * 1.1 + seed * 60.0))
-			* gaps * (1.0 - shadow);
+	if (light.a > 0.0) {
+		vec2 dp = p * 0.05 + vec2(uTime * 0.05, -uTime * 0.017);
+		vec2 cell = floor(dp);
+		float seed = hash(cell);
+		if (seed > 0.94) {
+			vec2 at = vec2(hash(cell + 1.7), hash(cell + 3.3));
+			motes = smoothstep(0.15, 0.0, length(fract(dp) - at))
+				* (0.45 + 0.55 * sin(uTime * 1.1 + seed * 60.0))
+				* light.a;
+		}
 	}
 
-	// Ambient shade, deepening away from the top of the page. On ink
-	// uShade is 0 and this falls away to nothing.
-	float away = clamp(length(p - origin) / (span * 1.15), 0.0, 1.0);
+	// Ambient shade, deepening away from the top of the page. On ink uShade
+	// is 0 and this falls away to nothing.
+	float away = clamp(length(p - origin) / (length(uSize) * 1.15), 0.0, 1.0);
 	float shadeAlpha = uShade * (0.72 + 0.28 * away);
 
 	float alpha = mix(shadeAlpha, uLit, lit);
@@ -342,61 +388,70 @@ function compile(gl: WebGLRenderingContext, type: number, source: string) {
 	return shader;
 }
 
-function start(root: HTMLElement): Running | null {
-	const canvas = root.querySelector('canvas');
-	if (!(canvas instanceof HTMLCanvasElement)) return null;
+interface Program {
+	program: WebGLProgram;
+	u(name: string): WebGLUniformLocation | null;
+}
 
-	const gl = canvas.getContext('webgl', {
+function link(gl: WebGLRenderingContext, vertexSource: string, fragmentSource: string): Program | null {
+	const vertex = compile(gl, gl.VERTEX_SHADER, vertexSource);
+	const fragment = compile(gl, gl.FRAGMENT_SHADER, fragmentSource);
+	const program = vertex && fragment ? gl.createProgram() : null;
+	if (!vertex || !fragment || !program) return null;
+	gl.attachShader(program, vertex);
+	gl.attachShader(program, fragment);
+	// Both passes draw the same triangle, so they share its attribute slot.
+	gl.bindAttribLocation(program, 0, 'aPosition');
+	gl.linkProgram(program);
+	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+	const cache = new Map<string, WebGLUniformLocation | null>();
+	return {
+		program,
+		u(name) {
+			if (!cache.has(name)) cache.set(name, gl.getUniformLocation(program, name));
+			return cache.get(name) ?? null;
+		},
+	};
+}
+
+function start(root: HTMLElement): Running | null {
+	const found = root.querySelector('canvas');
+	if (!(found instanceof HTMLCanvasElement)) return null;
+	// Typed consts, so the closures below know these are there.
+	const canvas: HTMLCanvasElement = found;
+
+	const context = canvas.getContext('webgl', {
 		alpha: true,
 		antialias: false,
 		depth: false,
 		stencil: false,
 		powerPreference: 'low-power',
 	});
-	if (!gl) return null;
+	if (!context) return null;
+	const gl: WebGLRenderingContext = context;
 
-	const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX);
-	const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT);
-	const program = vertex && fragment ? gl.createProgram() : null;
-	if (!vertex || !fragment || !program) return null;
-
-	gl.attachShader(program, vertex);
-	gl.attachShader(program, fragment);
-	gl.linkProgram(program);
-	if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-	gl.useProgram(program);
+	const linkedLight = link(gl, VERTEX, LIGHT);
+	const linkedFrame = link(gl, VERTEX, FRAME);
+	if (!linkedLight || !linkedFrame) return null;
+	const light: Program = linkedLight;
+	const frameProgram: Program = linkedFrame;
 
 	// One triangle large enough to cover the clip volume.
 	const buffer = gl.createBuffer();
 	gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
 	gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-	const position = gl.getAttribLocation(program, 'aPosition');
-	gl.enableVertexAttribArray(position);
-	gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+	gl.enableVertexAttribArray(0);
+	gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-	const uniform = (name: string) => gl.getUniformLocation(program, name);
-	const uResolution = uniform('uResolution');
-	const uScale = uniform('uScale');
-	const uTime = uniform('uTime');
-	const uSize = uniform('uSize');
-	const uDir = uniform('uDir');
-	const uBoxes = uniform('uBoxes');
-	const uBoxCount = uniform('uBoxCount');
-	const uShadowReach = uniform('uShadowReach');
-	const uShade = uniform('uShade');
-	const uShadeColor = uniform('uShadeColor');
-	const uLit = uniform('uLit');
-	const uLitColor = uniform('uLitColor');
-	const uShadow = uniform('uShadow');
-	const uShadowColor = uniform('uShadowColor');
-	const uMoteLift = uniform('uMoteLift');
-	const uGlow = uniform('uGlow');
-	const uGlowColor = uniform('uGlowColor');
-	const uOffset = uniform('uOffset');
-
-	// The light's layer spans the whole page, so the canvas inside it can sit
-	// anywhere on the page and scroll with it. The layer is positioned inside
-	// .deco-home, so it's moved back out to the page's top left from there.
+	// Where the light pass keeps its result: a texture the size of the
+	// canvas, read back one texel per pixel.
+	const lightTexture = gl.createTexture();
+	gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+	const lightBuffer = gl.createFramebuffer();
 
 	let width = 0;     // viewport, without the scrollbar
 	let height = 0;
@@ -404,7 +459,24 @@ function start(root: HTMLElement): Running | null {
 	let tall = 0;      // canvas height, CSS px
 	let top = -1;      // where the canvas sits on the page
 	let reach = 0;
-	const boxData = new Float32Array(MAX_BOXES * 4);
+	let elements: Element[] = [];
+	let boxCount = 0;
+	let boxData = new Float32Array(MAX_BOXES * 4);
+	let lastBoxes = new Float32Array(MAX_BOXES * 4);
+	let lastCount = -1;
+	// Whether the light pass has to run again before the next frame.
+	let stale = true;
+
+	// Uniforms that both passes read, set on whichever is about to draw.
+	function shared(program: Program) {
+		gl.uniform2f(program.u('uResolution'), canvas.width, canvas.height);
+		gl.uniform1f(program.u('uScale'), RESOLUTION);
+		gl.uniform2f(program.u('uSize'), width, height);
+		gl.uniform2f(program.u('uOffset'), 0, top);
+		const dir = { x: -0.62, y: 1 };
+		const length = Math.hypot(dir.x, dir.y);
+		gl.uniform2f(program.u('uDir'), dir.x / length, dir.y / length);
+	}
 
 	function layout() {
 		// clientWidth, not innerWidth: innerWidth counts a classic scrollbar,
@@ -429,32 +501,37 @@ function start(root: HTMLElement): Running | null {
 		canvas.style.height = `${tall}px`;
 		canvas.width = Math.round(width * RESOLUTION);
 		canvas.height = Math.round(tall * RESOLUTION);
+
+		gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, canvas.width, canvas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, lightBuffer);
+		gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, lightTexture, 0);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.viewport(0, 0, canvas.width, canvas.height);
-		top = -1;
 
-		// Down and to the left, steep enough to read as sun through a high
-		// window and shallow enough that the shadows fall into the gutters
-		// beside the boxes rather than only under them.
-		const dir = { x: -0.62, y: 1 };
-		const length = Math.hypot(dir.x, dir.y);
+		// The boxes on the page don't come and go, so they're looked up here
+		// rather than every frame.
+		elements = Array.from(document.querySelectorAll(BOXES));
 		reach = Math.min(Math.max(width * 0.16, 90), 220);
+		top = -1;
+		stale = true;
 
-		gl.uniform2f(uResolution, canvas.width, canvas.height);
-		gl.uniform1f(uScale, RESOLUTION);
-		gl.uniform2f(uSize, width, height);
-		gl.uniform2f(uDir, dir.x / length, dir.y / length);
-		gl.uniform1f(uShadowReach, reach);
+		gl.useProgram(light.program);
+		gl.uniform1f(light.u('uShadowReach'), reach);
 
 		const ground = onPaper() ? PAPER : INK;
-		gl.uniform1f(uShade, ground.shade);
-		gl.uniform3fv(uShadeColor, ground.shadeColor);
-		gl.uniform1f(uLit, ground.lit);
-		gl.uniform3fv(uLitColor, ground.litColor);
-		gl.uniform1f(uShadow, ground.shadow);
-		gl.uniform3fv(uShadowColor, ground.shadowColor);
-		gl.uniform1f(uMoteLift, ground.moteLift);
-		gl.uniform1f(uGlow, ground.glow);
-		gl.uniform3fv(uGlowColor, ground.glowColor);
+		const f = frameProgram;
+		gl.useProgram(f.program);
+		gl.uniform1i(f.u('uLight'), 0);
+		gl.uniform1f(f.u('uShade'), ground.shade);
+		gl.uniform3fv(f.u('uShadeColor'), ground.shadeColor);
+		gl.uniform1f(f.u('uLit'), ground.lit);
+		gl.uniform3fv(f.u('uLitColor'), ground.litColor);
+		gl.uniform1f(f.u('uShadow'), ground.shadow);
+		gl.uniform3fv(f.u('uShadowColor'), ground.shadowColor);
+		gl.uniform1f(f.u('uMoteLift'), ground.moteLift);
+		gl.uniform1f(f.u('uGlow'), ground.glow);
+		gl.uniform3fv(f.u('uGlowColor'), ground.glowColor);
 	}
 
 	// Keep the canvas around the viewport. It's re-centered only when the
@@ -470,30 +547,51 @@ function start(root: HTMLElement): Running | null {
 		if (clear) return false;
 		top = Math.round(Math.min(Math.max(scroll - height * OVERSCAN, 0), ceiling));
 		canvas.style.transform = `translateY(${top}px)`;
-		gl.uniform2f(uOffset, 0, top);
+		stale = true;
 		return true;
 	}
 
 	// Where the boxes are right now, on the page. Anything whose shadow can't
 	// reach the canvas is left out; the light comes from the top right, so
-	// that's a margin above and to the right, and none below or left.
+	// that's a margin above and to the right, and none below or left. If any
+	// of them has moved since the light pass last ran, it's stale.
 	function measure() {
 		const margin = reach * 6;
 		const sx = window.scrollX;
 		const sy = window.scrollY;
-		let count = 0;
-		for (const el of document.querySelectorAll(BOXES)) {
-			if (count >= MAX_BOXES) break;
+		[boxData, lastBoxes] = [lastBoxes, boxData];
+		boxCount = 0;
+		for (const el of elements) {
+			if (boxCount >= MAX_BOXES) break;
 			const box = el.getBoundingClientRect();
 			if (box.width < 1 || box.height < 1) continue;
 			const y0 = box.top + sy;
 			const y1 = box.bottom + sy;
 			if (y1 < top - margin || y0 > top + tall) continue;
-			boxData.set([box.left + sx, y0, box.right + sx, y1], count * 4);
-			count++;
+			const i = boxCount * 4;
+			boxData[i] = box.left + sx;
+			boxData[i + 1] = y0;
+			boxData[i + 2] = box.right + sx;
+			boxData[i + 3] = y1;
+			boxCount++;
 		}
-		gl.uniform4fv(uBoxes, boxData);
-		gl.uniform1i(uBoxCount, count);
+		if (boxCount !== lastCount) stale = true;
+		for (let i = 0; i < boxCount * 4 && !stale; i++) {
+			// A quarter pixel is below anything the light pass can show.
+			if (Math.abs(boxData[i] - lastBoxes[i]) > 0.25) stale = true;
+		}
+		lastCount = boxCount;
+	}
+
+	function drawLight() {
+		gl.bindFramebuffer(gl.FRAMEBUFFER, lightBuffer);
+		gl.useProgram(light.program);
+		shared(light);
+		gl.uniform4fv(light.u('uBoxes'), boxData);
+		gl.uniform1i(light.u('uBoxCount'), boxCount);
+		gl.drawArrays(gl.TRIANGLES, 0, 3);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		stale = false;
 	}
 
 	const still = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -505,7 +603,12 @@ function start(root: HTMLElement): Running | null {
 	function draw(now: number) {
 		place();
 		measure();
-		gl.uniform1f(uTime, (now - started) / 1000);
+		if (stale) drawLight();
+		gl.useProgram(frameProgram.program);
+		shared(frameProgram);
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D, lightTexture);
+		gl.uniform1f(frameProgram.u('uTime'), (now - started) / 1000);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 		last = now;
 	}
