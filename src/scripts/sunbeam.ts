@@ -184,6 +184,7 @@ uniform vec2 uSlatSize;    // texels
 uniform vec4 uBoxes[MAX_BOXES]; // left, top, right, bottom, page px
 uniform int uBoxCount;
 uniform float uShadowReach; // how far a shadow carries before it's filled in
+uniform float uEdgeShade;  // 1 on paper, 0 on ink: see the box loop below
 
 // How much of the sun one box hides from p. 0 when p is clear of it.
 float occlusion(vec2 p, vec4 box, vec2 perp) {
@@ -269,11 +270,13 @@ void main() {
 		if (i >= uBoxCount) break;
 		vec4 box = uBoxes[i];
 		edge = max(edge, rim(p, box));
-		// The pixel along the left and bottom edges stays in the box's own
-		// shade: those faces look away from the sun. It also closes the seam
-		// the browser would otherwise smooth in between a box and its shadow
-		// when it scales this canvas up to a high-density screen.
-		if (p.x >= box.x + 1.0 && p.x <= box.z && p.y >= box.y && p.y <= box.w - 1.0) {
+		// On paper, the pixel along the left and bottom edges stays in the
+		// box's own shade: those faces look away from the sun. It also closes
+		// the pale seam the browser would otherwise smooth in between a box
+		// and its shadow when it scales this canvas up to a high-density
+		// screen. On ink there's no pale seam to close, and the much darker
+		// shadow there would only black out the border, so it's left off.
+		if (p.x >= box.x + uEdgeShade && p.x <= box.z && p.y >= box.y && p.y <= box.w - uEdgeShade) {
 			onTop = true;
 			continue;
 		}
@@ -449,6 +452,7 @@ interface Running {
 }
 
 interface Ground {
+	edgeShade: number;
 	shade: number;
 	shadeColor: [number, number, number];
 	lit: number;
@@ -461,6 +465,7 @@ interface Ground {
 }
 
 const PAPER: Ground = {
+	edgeShade: 1,
 	shade: 0.16,
 	shadeColor: [0.22, 0.26, 0.38],
 	lit: 0.1,
@@ -481,6 +486,7 @@ const PAPER: Ground = {
 // never on a card's text, and the edge glow stays within a few px of the
 // border, inside the cards' padding.
 const INK: Ground = {
+	edgeShade: 0,
 	shade: 0,
 	shadeColor: [0, 0, 0],
 	lit: 0.21,
@@ -951,15 +957,16 @@ function start(root: HTMLElement): Running | null {
 			gl.activeTexture(gl.TEXTURE0);
 		}
 
+		const ground = onPaper() ? PAPER : INK;
 		gl.useProgram(shadowsPass.program);
 		gl.uniform1i(shadowsPass.u('uSlats'), 0);
 		gl.uniform1f(shadowsPass.u('uShadowReach'), reach);
+		gl.uniform1f(shadowsPass.u('uEdgeShade'), ground.edgeShade);
 		gl.useProgram(goldPass.program);
 		gl.uniform1i(goldPass.u('uLettering'), 3);
 		gl.useProgram(copyPass.program);
 		gl.uniform1i(copyPass.u('uSource'), 0);
 
-		const ground = onPaper() ? PAPER : INK;
 		const f = framePass;
 		gl.useProgram(f.program);
 		gl.uniform1i(f.u('uLight'), 0);
