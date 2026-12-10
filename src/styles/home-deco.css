@@ -136,6 +136,18 @@ html[data-theme='light'] .deco-sunbeam {
 	line-height: 1.05;
 	color: var(--deco-metal-em);
 	text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+	/* The name sizes itself to this column, which is anywhere from 200 to
+	   300px wide beside the posts. */
+	container-type: inline-size;
+}
+
+/* One line, always: at full size where the column has room, and shrunk to
+   fit it where it hasn't. "James Harris" in Rosario Light is 5.33em wide;
+   5.45 leaves a hair of slack for the fallback font. */
+.deco-masthead__name {
+	display: block;
+	white-space: nowrap;
+	font-size: min(clamp(2rem, 7vw, 3rem), 100cqi / 5.45);
 }
 
 /* Triple rule under the name: heavy, hairline, short hairline. */

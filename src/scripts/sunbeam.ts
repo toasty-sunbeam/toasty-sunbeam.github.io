@@ -720,7 +720,8 @@ function letter(): { canvas: HTMLCanvasElement; rect: Rect } | null {
 	const ctx = canvas.getContext('2d');
 	if (!ctx) return null;
 
-	const cs = getComputedStyle(heading);
+	// The size is set on the name inside the heading, not the heading.
+	const cs = getComputedStyle(heading.querySelector('.deco-masthead__name') ?? heading);
 	ctx.scale(RESOLUTION, RESOLUTION);
 	// Opaque black first, so the channels add up cleanly and nothing gets
 	// unpremultiplied on the way into the texture.
@@ -1328,10 +1329,8 @@ function start(root: HTMLElement): Running | null {
 }
 
 let running: Running | null = null;
-let enabled = true;
 
 function sync() {
-	if (!enabled) return;
 	if (running) {
 		// The scheme is a handful of uniforms, so switching it is a redraw
 		// rather than a teardown.
@@ -1348,16 +1347,6 @@ function sync() {
 function teardown() {
 	running?.stop();
 	running = null;
-}
-
-// For the dev panel: switch the light off entirely, fallback gradient and
-// all, so the page can be compared with and without it.
-export function setSunbeams(on: boolean) {
-	enabled = on;
-	const root = document.querySelector('.deco-sunbeam');
-	if (root instanceof HTMLElement) root.hidden = !on;
-	if (on) sync();
-	else teardown();
 }
 
 sync();
