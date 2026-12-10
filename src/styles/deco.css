@@ -386,11 +386,18 @@ body.deco-body [data-card-color='gray'] { --deco-accent: var(--deco-gray); }
 }
 
 .deco-theme-toggle {
+	/* The frame covers one half of the track, inset by --inset all round,
+	   and each half holds its icon centered, so the frame lands squarely
+	   over whichever one is current. */
+	--inset: 3px;
+	position: relative;
 	display: grid;
-	place-items: center;
-	width: 1.75rem;
+	grid-template-columns: 1fr 1fr;
+	align-items: center;
+	justify-items: center;
+	width: 3.1rem;
 	height: 1.75rem;
-	padding: 0;
+	padding: var(--inset);
 	border: 1px solid var(--deco-line);
 	border-radius: 0;
 	background: transparent;
@@ -402,41 +409,73 @@ body.deco-body [data-card-color='gray'] { --deco-accent: var(--deco-gray); }
 	border-color: var(--deco-metal-em);
 }
 
+.deco-theme-toggle:focus-visible {
+	outline: 1px solid var(--deco-metal-em);
+	outline-offset: 3px;
+}
+
+.deco-theme-toggle__knob {
+	position: absolute;
+	top: var(--inset);
+	bottom: var(--inset);
+	left: var(--inset);
+	width: calc((100% - 2 * var(--inset)) / 2);
+	/* A frame around the current scheme rather than a slab of gold: the
+	   page's gold is all hairlines, and a solid one outshouts it. */
+	border: 1px solid color-mix(in oklab, var(--deco-metal) 55%, transparent);
+	background: color-mix(in oklab, var(--deco-metal) 12%, transparent);
+	/* Ink is the base, so the frame starts on the moon. */
+	transform: translateX(100%);
+	transition: transform 0.25s ease;
+}
+
 .deco-theme-toggle__icon {
+	position: relative; /* over the frame */
 	display: block;
-	grid-area: 1 / 1;
-	width: 1rem;
-	height: 1rem;
+	width: 0.85rem;
+	height: 0.85rem;
+	/* The scheme you're not in: there to be switched to, and quiet. */
+	color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
+	transition: color 0.25s ease;
+}
+
+/* The scheme you're in, in full gold. */
+.deco-theme-toggle__icon--moon {
 	color: var(--deco-metal-em);
 }
 
-/* Ink is the base, so the moon shows and the sun waits. */
-.deco-theme-toggle__icon--sun {
-	display: none;
+html[data-theme='light'] .deco-theme-toggle__knob {
+	transform: none;
 }
 
 html[data-theme='light'] .deco-theme-toggle__icon--sun {
-	display: block;
+	color: var(--deco-metal-em);
 }
 
 html[data-theme='light'] .deco-theme-toggle__icon--moon {
-	display: none;
+	color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
 }
 
 @media (prefers-color-scheme: light) {
 
+	html:not([data-theme]) .deco-theme-toggle__knob {
+		transform: none;
+	}
+
 	html:not([data-theme]) .deco-theme-toggle__icon--sun {
-		display: block;
+		color: var(--deco-metal-em);
 	}
 
 	html:not([data-theme]) .deco-theme-toggle__icon--moon {
-		display: none;
+		color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 
-	.deco-theme-toggle {
+	.deco-theme-toggle,
+	.deco-theme-toggle__knob,
+	.deco-theme-toggle__icon {
 		transition: none;
 	}
 }
