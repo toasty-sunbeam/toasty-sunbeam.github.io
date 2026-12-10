@@ -64,6 +64,12 @@ import level4 from '/src/assets/posts/Human-Living-Standards/level-4.png';
 		max-width: var(--text-max-width);
 	}
 
+	/* The sticky chart comes to rest at the bottom of the section, so end the
+	   text column at the last photo/paragraph and the two bottoms line up. */
+	.sticky-figure-text .level-rows {
+		margin-bottom: 0;
+	}
+
 	/* Break out of the narrow content column so the image and text both get more room */
 	.breakout {
 		/* --viewport-width (set by script below) excludes the scrollbar; 100vw doesn't,
