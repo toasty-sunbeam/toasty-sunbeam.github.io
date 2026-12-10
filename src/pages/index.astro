@@ -7,6 +7,7 @@ import '../styles/home-deco.css';
 import type { MarkdownInstance } from 'astro';
 import type { Frontmatter } from '../frontmatter';
 import PostCard from '../components/PostCard.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
 
 // Blog posts
 const posts = Object.values(import.meta.glob<MarkdownInstance<Frontmatter>>('./posts/*.mdx', { eager: true }))
@@ -23,6 +24,9 @@ const posts = Object.values(import.meta.glob<MarkdownInstance<Frontmatter>>('./p
 			<span class="deco-ra deco-ra--tr" aria-hidden="true"></span>
 			<span class="deco-ra deco-ra--bl" aria-hidden="true"></span>
 			<span class="deco-ra deco-ra--br" aria-hidden="true"></span>
+			<div class="deco-toolbar">
+				<ThemeToggle />
+			</div>
 			<div class="grid grid-cols-1 sm:grid-cols-[minmax(200px,300px)_auto] gap-x-5 gap-y-4 max-w-3xl">
 				<h1 class="deco-masthead"><span class="deco-masthead__name">James Harris</span></h1>
 				<h2 class="deco-section-label hidden sm:flex">Blog posts</h2>

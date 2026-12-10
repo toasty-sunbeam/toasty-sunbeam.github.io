@@ -36,10 +36,11 @@
    ===================================================================== */
 
 /* ---------------------------------------------------------------------
-   The palette: ink, and gold on it. Names describe a role rather than a
-   color: --deco-ground is whatever the page is printed on, --deco-text
-   whatever it's printed in, and --deco-lift the direction that carries a
-   color further from the ground.
+   The dark palette is the base; the light one further down overrides the
+   tokens and nothing else. Names describe a role rather than a color, so
+   they stay honest in both: --deco-ground is whatever the page is printed
+   on, --deco-text whatever it's printed in, and --deco-lift the direction
+   that carries a color further from the ground.
    --------------------------------------------------------------------- */
 
 body.deco-body {
@@ -98,6 +99,8 @@ body.deco-body {
 	--deco-rays: none;
 	--deco-grid: rgba(241, 231, 212, 0.035);
 	--deco-masthead-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+	/* The name: brass on ink, where the sunbeams make it read as lit metal. */
+	--deco-masthead-ink: var(--deco-metal-em);
 
 	background-color: var(--deco-ground);
 	color: var(--deco-text);
@@ -124,6 +127,114 @@ body.deco-body::before {
 		radial-gradient(120% 70% at 50% 0%, var(--deco-ground-lift) 0%, var(--deco-ground) 70%);
 	background-size: auto, 34px 34px, 34px 34px, auto;
 	background-repeat: no-repeat, repeat, repeat, no-repeat;
+}
+
+/* =====================================================================
+   The light palette
+
+   Only the tokens change. --deco-line, --deco-accent and the rest are
+   declared above in terms of --deco-metal, and a derived custom property
+   resolves against the element it's declared on -- the same body -- so
+   overriding the metal here re-derives all of them for free.
+
+   The default is whatever the reader's system asks for; the toggle on the
+   page writes data-theme onto <html> to override it, and that wins in both
+   directions.
+   ===================================================================== */
+
+@media (prefers-color-scheme: light) {
+
+	html:not([data-theme='dark']) body.deco-body {
+	color-scheme: light;
+
+	/* Ground: warm paper rather than plain white */
+	--deco-ground: #f2e9d6;
+	--deco-ground-lift: #fbf5e6;
+	--deco-surface: #fbf6ea;
+	--deco-surface-lift: #fffdf6;
+
+	/* Metal + text. The metal has to darken to hold against paper, and the
+	   emphatic one darkens further -- the same relationship as in the dark
+	   palette, pointed the other way. */
+	--deco-metal: #9c7714;
+	--deco-metal-em: #6b4f0d;
+	--deco-text: #1b2530;
+	--deco-text-dim: #4c5a66;
+	--deco-lift: black;
+	--deco-mount: #fdfaf3;
+	--deco-shadow: rgba(27, 37, 48, 0.2);
+	--deco-danger: #9c2f3d;
+
+	/* Jewel accents, deepened to the same end */
+	--deco-red: #9c2f3d;
+	--deco-orange: #a5541f;
+	--deco-amber: #8a6a12;
+	--deco-yellow: #86701a;
+	--deco-lime: #66742a;
+	--deco-green: #1f6a51;
+	--deco-cyan: #1d6a70;
+	--deco-blue: #2d5891;
+	--deco-indigo: #3d4b93;
+	--deco-violet: #614795;
+	--deco-purple: #724489;
+	--deco-fuchsia: #923f78;
+	--deco-pink: #a04f66;
+	--deco-gray: #55626c;
+
+	/* The graph paper has to invert: pale lines at 3.5% read on ink and
+	   vanish on cream. */
+	--deco-grid: rgba(27, 37, 48, 0.055);
+	--deco-masthead-shadow: none;
+	/* On paper, brass lettering under the gold glint read as gilded; the
+	   name is printed in ink and the gold stays on the rules. */
+	--deco-masthead-ink: var(--deco-text);
+	}
+}
+
+html[data-theme='light'] body.deco-body {
+	color-scheme: light;
+
+	/* Ground: warm paper rather than plain white */
+	--deco-ground: #f2e9d6;
+	--deco-ground-lift: #fbf5e6;
+	--deco-surface: #fbf6ea;
+	--deco-surface-lift: #fffdf6;
+
+	/* Metal + text. The metal has to darken to hold against paper, and the
+	   emphatic one darkens further -- the same relationship as in the dark
+	   palette, pointed the other way. */
+	--deco-metal: #9c7714;
+	--deco-metal-em: #6b4f0d;
+	--deco-text: #1b2530;
+	--deco-text-dim: #4c5a66;
+	--deco-lift: black;
+	--deco-mount: #fdfaf3;
+	--deco-shadow: rgba(27, 37, 48, 0.2);
+	--deco-danger: #9c2f3d;
+
+	/* Jewel accents, deepened to the same end */
+	--deco-red: #9c2f3d;
+	--deco-orange: #a5541f;
+	--deco-amber: #8a6a12;
+	--deco-yellow: #86701a;
+	--deco-lime: #66742a;
+	--deco-green: #1f6a51;
+	--deco-cyan: #1d6a70;
+	--deco-blue: #2d5891;
+	--deco-indigo: #3d4b93;
+	--deco-violet: #614795;
+	--deco-purple: #724489;
+	--deco-fuchsia: #923f78;
+	--deco-pink: #a04f66;
+	--deco-gray: #55626c;
+
+	/* The graph paper has to invert: pale lines at 3.5% read on ink and
+	   vanish on cream. */
+	--deco-grid: rgba(27, 37, 48, 0.055);
+	--deco-masthead-shadow: none;
+	/* On paper, brass lettering under the gold glint read as gilded; the
+	   name is printed in ink and the gold stays on the rules. */
+	--deco-masthead-ink: var(--deco-text);
 }
 
 /* =====================================================================
@@ -267,6 +378,115 @@ body.deco-body [data-card-color='purple'] { --deco-accent: var(--deco-purple); }
 body.deco-body [data-card-color='fuchsia'] { --deco-accent: var(--deco-fuchsia); }
 body.deco-body [data-card-color='pink'] { --deco-accent: var(--deco-pink); }
 body.deco-body [data-card-color='gray'] { --deco-accent: var(--deco-gray); }
+
+/* =====================================================================
+   Color scheme toggle
+
+   Sun on paper, moon on ink: the icon shows the scheme you're in rather than
+   the one a click would take you to. Furniture, not notation -- it describes
+   no figure and asserts nothing.
+   ===================================================================== */
+
+.deco-toolbar {
+	display: flex;
+	justify-content: flex-end;
+	margin-bottom: -0.5rem;
+}
+
+.deco-theme-toggle {
+	/* The frame covers one half of the track, inset by --inset all round,
+	   and each half holds its icon centered, so the frame lands squarely
+	   over whichever one is current. */
+	--inset: 3px;
+	position: relative;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	align-items: center;
+	justify-items: center;
+	width: 3.1rem;
+	height: 1.75rem;
+	padding: var(--inset);
+	border: 1px solid var(--deco-line);
+	border-radius: 0;
+	background: transparent;
+	cursor: pointer;
+	transition: border-color 0.2s ease;
+}
+
+.deco-theme-toggle:hover {
+	border-color: var(--deco-metal-em);
+}
+
+.deco-theme-toggle:focus-visible {
+	outline: 1px solid var(--deco-metal-em);
+	outline-offset: 3px;
+}
+
+.deco-theme-toggle__knob {
+	position: absolute;
+	top: var(--inset);
+	bottom: var(--inset);
+	left: var(--inset);
+	width: calc((100% - 2 * var(--inset)) / 2);
+	/* A frame around the current scheme rather than a slab of gold: the
+	   page's gold is all hairlines, and a solid one outshouts it. */
+	border: 1px solid color-mix(in oklab, var(--deco-metal) 55%, transparent);
+	background: color-mix(in oklab, var(--deco-metal) 12%, transparent);
+	/* Ink is the base, so the frame starts on the moon. */
+	transform: translateX(100%);
+	transition: transform 0.25s ease;
+}
+
+.deco-theme-toggle__icon {
+	position: relative; /* over the frame */
+	display: block;
+	width: 0.85rem;
+	height: 0.85rem;
+	/* The scheme you're not in: there to be switched to, and quiet. */
+	color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
+	transition: color 0.25s ease;
+}
+
+/* The scheme you're in, in full gold. */
+.deco-theme-toggle__icon--moon {
+	color: var(--deco-metal-em);
+}
+
+html[data-theme='light'] .deco-theme-toggle__knob {
+	transform: none;
+}
+
+html[data-theme='light'] .deco-theme-toggle__icon--sun {
+	color: var(--deco-metal-em);
+}
+
+html[data-theme='light'] .deco-theme-toggle__icon--moon {
+	color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
+}
+
+@media (prefers-color-scheme: light) {
+
+	html:not([data-theme]) .deco-theme-toggle__knob {
+		transform: none;
+	}
+
+	html:not([data-theme]) .deco-theme-toggle__icon--sun {
+		color: var(--deco-metal-em);
+	}
+
+	html:not([data-theme]) .deco-theme-toggle__icon--moon {
+		color: color-mix(in oklab, var(--deco-metal) 45%, transparent);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	.deco-theme-toggle,
+	.deco-theme-toggle__knob,
+	.deco-theme-toggle__icon {
+		transition: none;
+	}
+}
 
 /* =====================================================================
    Tags

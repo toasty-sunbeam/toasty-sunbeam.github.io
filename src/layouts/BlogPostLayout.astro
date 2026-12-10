@@ -11,6 +11,7 @@ import "../styles/post-deco.css";
 import type { FootnoteData } from "../plugins/footnotes";
 import CommentList from "../components/CommentList.astro";
 import CommentForm from "../components/CommentForm.astro";
+import ThemeToggle from "../components/ThemeToggle.astro";
 
 const { frontmatter, headings } = Astro.props;
 const tagsString = frontmatter.tags as string;
@@ -38,6 +39,7 @@ const slug = Astro.url.pathname.split('/').filter(Boolean).pop() || ''; // remov
 					<div class="post-meta">
 						<PostDate date={frontmatter.pubDate} />
 						{tagsArray.map((tag) => <Tag name={tag} />)}
+						<ThemeToggle />
 					</div>
 					<hr class="deco-rule" />
 				</header>

@@ -2,9 +2,17 @@
  * Sunlight on the home page: a bank of parallel shafts coming in from the
  * top right, and every box on the page standing in their way.
  *
- * It's drawn as an ordinary translucent overlay. The page is ink, so there
- * is all the headroom in the world: the shafts are simply warm light laid
- * over it, and the shadows take that light away and darken the ink besides.
+ * It's a single fragment shader over the viewport, drawn as an ordinary
+ * translucent overlay. Which direction it works in depends on the ground,
+ * and that is the whole difference between the two schemes:
+ *
+ *   on paper  there is no headroom to add light to cream, so the shader lays
+ *             a gentle cool shade over the page and cuts the shafts out of
+ *             it. The paper never gets brighter than paper; everything
+ *             around the light gets dimmer, which is also how sunlight
+ *             indoors actually reads.
+ *   on ink    all the headroom in the world, so the shafts are simply warm
+ *             light laid over the page and there is no ambient shade at all.
  *
  * The light is sunlight, so the shafts are parallel: one direction for the
  * whole page, broken into many bands by whatever it came through on the way
@@ -12,7 +20,7 @@
  * in document coordinates, so they scroll with everything else and a card
  * always sits in the same patch of sun.
  *
- * The boxes (cards, panels and the plate) are blocks standing on the
+ * The boxes (cards, panels, the plate, the toggle) are blocks standing on the
  * page. Their tops are all the same height, so they never shade one another;
  * what they shade is the paper downstream of them. A point is in shadow when
  * walking back toward the sun from it runs into a box. The shadow is darkest
@@ -176,6 +184,7 @@ uniform vec2 uSlatSize;    // texels
 uniform vec4 uBoxes[MAX_BOXES]; // left, top, right, bottom, page px
 uniform int uBoxCount;
 uniform float uShadowReach; // how far a shadow carries before it's filled in
+uniform float uEdgeShade;  // 1 on paper, 0 on ink: see the box loop below
 
 // How much of the sun one box hides from p. 0 when p is clear of it.
 float occlusion(vec2 p, vec4 box, vec2 perp) {
@@ -261,7 +270,13 @@ void main() {
 		if (i >= uBoxCount) break;
 		vec4 box = uBoxes[i];
 		edge = max(edge, rim(p, box));
-		if (p.x >= box.x && p.x <= box.z && p.y >= box.y && p.y <= box.w) {
+		// On paper, the pixel along the left and bottom edges stays in the
+		// box's own shade: those faces look away from the sun. It also closes
+		// the pale seam the browser would otherwise smooth in between a box
+		// and its shadow when it scales this canvas up to a high-density
+		// screen. On ink there's no pale seam to close, and the much darker
+		// shadow there would only black out the border, so it's left off.
+		if (p.x >= box.x + uEdgeShade && p.x <= box.z && p.y >= box.y && p.y <= box.w - uEdgeShade) {
 			onTop = true;
 			continue;
 		}
@@ -351,6 +366,8 @@ void main() {
 const FRAME = `${COMMON}
 uniform sampler2D uLight;
 uniform float uTime;
+uniform float uShade;      // deepest ambient shade; nothing on ink
+uniform vec3 uShadeColor;
 uniform float uLit;        // how much light a shaft lays down
 uniform vec3 uLitColor;
 uniform float uShadow;     // extra darkness laid down in a box's shadow
@@ -397,11 +414,16 @@ void main() {
 		}
 	}
 
-	// Warm light, fading toward black (nothing) where a shaft thins out.
-	float alpha = uLit * lit;
-	vec3 color = uLitColor * lit;
+	// Ambient shade, deepening away from the top of the page. On ink uShade
+	// is 0 and this falls away to nothing.
+	float away = clamp(length(p - vec2(uSize.x, 0.0)) / (length(uSize) * 1.15), 0.0, 1.0);
+	float shadeAlpha = uShade * (0.72 + 0.28 * away);
 
-	// A mote is more of the warm light.
+	float alpha = mix(shadeAlpha, uLit, lit);
+	vec3 color = mix(uShadeColor, uLitColor, lit);
+
+	// A mote is more light. On paper that means less of the shade over it; on
+	// ink it means more of the warm light on it. Same sentence, opposite sign.
 	alpha = clamp(alpha + motes * uMoteLift, 0.0, 1.0);
 	color = mix(color, vec3(1.0, 0.97, 0.90), motes * 0.55);
 
@@ -419,10 +441,10 @@ void main() {
 }`;
 
 // Gold drawn as a plain border all the way round.
-const OUTLINED = '.deco-frame';
+const OUTLINED = '.deco-frame, .deco-theme-toggle';
 
 // What casts a shadow. The frame isn't here: it's the page itself.
-const BOXES = '.deco-card, .deco-panel, .deco-plate';
+const BOXES = '.deco-card, .deco-panel, .deco-plate, .deco-theme-toggle';
 
 interface Running {
 	refresh(): void;
@@ -430,6 +452,9 @@ interface Running {
 }
 
 interface Ground {
+	edgeShade: number;
+	shade: number;
+	shadeColor: [number, number, number];
 	lit: number;
 	litColor: [number, number, number];
 	shadow: number;
@@ -439,6 +464,20 @@ interface Ground {
 	glowColor: [number, number, number];
 }
 
+const PAPER: Ground = {
+	edgeShade: 1,
+	shade: 0.16,
+	shadeColor: [0.22, 0.26, 0.38],
+	lit: 0.1,
+	litColor: [1.0, 0.93, 0.76],
+	shadow: 0.26,
+	shadowColor: [0.16, 0.18, 0.28],
+	moteLift: -0.12,
+	// Paper can't get brighter, so a sunlit edge goes gold instead.
+	glow: 0.45,
+	glowColor: [1.0, 0.8, 0.42],
+};
+
 // 0.21 is not a taste decision: the light brightens the ground it crosses,
 // and above about 0.22 the dimmed text on a post card stops clearing 4.5:1
 // where a shaft passes over one. The motes go past that ceiling at their
@@ -446,7 +485,10 @@ interface Ground {
 // anything text sits on. Shadows only ever fall on the paper between boxes,
 // never on a card's text, and the edge glow stays within a few px of the
 // border, inside the cards' padding.
-const GROUND: Ground = {
+const INK: Ground = {
+	edgeShade: 0,
+	shade: 0,
+	shadeColor: [0, 0, 0],
 	lit: 0.21,
 	litColor: [1.0, 0.86, 0.62],
 	shadow: 0.55,
@@ -455,6 +497,13 @@ const GROUND: Ground = {
 	glow: 0.6,
 	glowColor: [1.0, 0.88, 0.62],
 };
+
+function onPaper(): boolean {
+	const chosen = document.documentElement.dataset.theme;
+	if (chosen === 'light') return true;
+	if (chosen === 'dark') return false;
+	return window.matchMedia('(prefers-color-scheme: light)').matches;
+}
 
 function compile(gl: WebGLRenderingContext, type: number, source: string) {
 	const shader = gl.createShader(type);
@@ -908,21 +957,24 @@ function start(root: HTMLElement): Running | null {
 			gl.activeTexture(gl.TEXTURE0);
 		}
 
+		const ground = onPaper() ? PAPER : INK;
 		gl.useProgram(shadowsPass.program);
 		gl.uniform1i(shadowsPass.u('uSlats'), 0);
 		gl.uniform1f(shadowsPass.u('uShadowReach'), reach);
+		gl.uniform1f(shadowsPass.u('uEdgeShade'), ground.edgeShade);
 		gl.useProgram(goldPass.program);
 		gl.uniform1i(goldPass.u('uLettering'), 3);
 		gl.useProgram(copyPass.program);
 		gl.uniform1i(copyPass.u('uSource'), 0);
 
-		const ground = GROUND;
 		const f = framePass;
 		gl.useProgram(f.program);
 		gl.uniform1i(f.u('uLight'), 0);
 		gl.uniform1i(f.u('uHaze'), 1);
 		gl.uniform1i(f.u('uMotes'), 2);
 		gl.uniform1i(f.u('uGold'), 4);
+		gl.uniform1f(f.u('uShade'), ground.shade);
+		gl.uniform3fv(f.u('uShadeColor'), ground.shadeColor);
 		gl.uniform1f(f.u('uLit'), ground.lit);
 		gl.uniform3fv(f.u('uLitColor'), ground.litColor);
 		gl.uniform1f(f.u('uShadow'), ground.shadow);
@@ -1291,6 +1343,8 @@ let running: Running | null = null;
 
 function sync() {
 	if (running) {
+		// The scheme is a handful of uniforms, so switching it is a redraw
+		// rather than a teardown.
 		running.refresh();
 		return;
 	}
@@ -1309,3 +1363,10 @@ function teardown() {
 sync();
 document.addEventListener('astro:page-load', sync);
 document.addEventListener('astro:before-swap', teardown);
+window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', sync);
+
+// The toggle writes data-theme onto <html>; pick that up without polling.
+new MutationObserver(sync).observe(document.documentElement, {
+	attributes: true,
+	attributeFilter: ['data-theme'],
+});
