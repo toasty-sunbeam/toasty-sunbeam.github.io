@@ -269,7 +269,11 @@ void main() {
 		if (i >= uBoxCount) break;
 		vec4 box = uBoxes[i];
 		edge = max(edge, rim(p, box));
-		if (p.x >= box.x && p.x <= box.z && p.y >= box.y && p.y <= box.w) {
+		// The pixel along the left and bottom edges stays in the box's own
+		// shade: those faces look away from the sun. It also closes the seam
+		// the browser would otherwise smooth in between a box and its shadow
+		// when it scales this canvas up to a high-density screen.
+		if (p.x >= box.x + 1.0 && p.x <= box.z && p.y >= box.y && p.y <= box.w - 1.0) {
 			onTop = true;
 			continue;
 		}
