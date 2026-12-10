@@ -305,7 +305,8 @@
 		color-mix(in oklab, var(--deco-accent) 12%, transparent) 0%,
 		transparent 45%);
 	color: var(--deco-text);
-	transition: transform 0.25s ease, background-color 0.25s ease;
+	left: 0;
+	transition: left 0.25s ease, background-color 0.25s ease;
 }
 
 /* The corners at each end of the left edge, flush in the corner. */
@@ -331,9 +332,14 @@
 }
 
 /* A slide, not a margin: margin-left would narrow the card from the left
-   and leave its right edge -- and the sunlight on it -- where it was. */
+   and leave its right edge -- and the sunlight on it -- where it was. And
+   `left` rather than a transform: Firefox moves a transformed card onto a
+   layer of its own while it slides, and snaps its text to the pixel grid
+   differently there, so lines hopped a pixel up or down until the slide
+   finished. Offset like this, the card is painted the same way moving as
+   at rest, and only sideways. */
 .deco-home .hover-card:hover .deco-card {
-	transform: translateX(3px);
+	left: 3px;
 	background-color: var(--deco-surface-lift);
 }
 
@@ -399,6 +405,6 @@
 	}
 
 	.deco-home .hover-card:hover .deco-card {
-		transform: none;
+		left: 0;
 	}
 }
