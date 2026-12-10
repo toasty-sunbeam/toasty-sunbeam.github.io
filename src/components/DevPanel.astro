@@ -6,8 +6,6 @@
  *
  *   Sunbeams  turns the light off entirely and back on, to compare the
  *             page's frame rate with and without it.
- *   Flutter   replays the cards' entrance animation, ignoring the once-an-
- *             hour limit, to watch the shadows follow the cards.
  *   fps       how often the page is getting animation frames, averaged over
  *             half a second.
  */
@@ -15,7 +13,6 @@
 
 <div class="dev-panel" aria-label="Sunbeam dev controls">
 	<button type="button" data-dev-sunbeams aria-pressed="true">Sunbeams: on</button>
-	<button type="button" data-dev-flutter>Flutter</button>
 	<output data-dev-fps>– fps</output>
 </div>
 
@@ -60,9 +57,8 @@
 
 	function bind() {
 		const sunbeams = document.querySelector<HTMLButtonElement>('[data-dev-sunbeams]');
-		const flutter = document.querySelector<HTMLButtonElement>('[data-dev-flutter]');
 		const fps = document.querySelector<HTMLOutputElement>('[data-dev-fps]');
-		if (!sunbeams || !flutter || !fps || sunbeams.dataset.bound) return;
+		if (!sunbeams || !fps || sunbeams.dataset.bound) return;
 		sunbeams.dataset.bound = 'true';
 
 		sunbeams.addEventListener('click', () => {
@@ -70,15 +66,6 @@
 			sunbeams.setAttribute('aria-pressed', String(on));
 			sunbeams.textContent = `Sunbeams: ${on ? 'on' : 'off'}`;
 			setSunbeams(on);
-		});
-
-		// Clearing the inline animation and forcing a style flush restarts it.
-		flutter.addEventListener('click', () => {
-			for (const el of document.querySelectorAll<HTMLElement>('.animate-flutter')) {
-				el.style.animation = 'none';
-				void el.offsetWidth;
-				el.style.animation = '';
-			}
 		});
 
 		let frames = 0;

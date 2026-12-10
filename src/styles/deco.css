@@ -101,6 +101,20 @@ body.deco-body {
 	--deco-masthead-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
 
 	background-color: var(--deco-ground);
+	color: var(--deco-text);
+}
+
+/* The backdrop stays put while the page scrolls over it. It's a fixed layer
+   rather than `background-attachment: fixed` on the body: Firefox, and Zen
+   on top of it, repaints a fixed background on every frame of a scroll,
+   where a fixed layer is painted once and left for the compositor to hold
+   still. */
+body.deco-body::before {
+	content: '';
+	position: fixed;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
 	background-image:
 		/* the sunburst: rays fanning up out of the masthead */
 		var(--deco-rays),
@@ -110,9 +124,7 @@ body.deco-body {
 		/* vignette, so the rays burn out toward the edges */
 		radial-gradient(120% 70% at 50% 0%, var(--deco-ground-lift) 0%, var(--deco-ground) 70%);
 	background-size: auto, 34px 34px, 34px 34px, auto;
-	background-attachment: fixed;
 	background-repeat: no-repeat, repeat, repeat, no-repeat;
-	color: var(--deco-text);
 }
 
 /* =====================================================================

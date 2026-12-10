@@ -27,7 +27,7 @@
  * where it leaves the box, and softens and thins out with distance: the sun
  * isn't a point, so the penumbra widens as it goes, and the haze scatters
  * light back into it. The boxes are measured every frame, so the shadows ride
- * along with them through hover nudges and the entrance flutter.
+ * along with them when a hover nudges a card.
  *
  * The two faces of each box that look toward the sun, top and right, catch
  * it: a thin bright rim right on the edge with a little bloom either side,
