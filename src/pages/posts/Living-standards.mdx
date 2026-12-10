@@ -154,6 +154,12 @@ h2 {
 
 <script>{`
 (function () {
+	// Astro's client-side router doesn't re-run an inline script it has already run,
+	// so on a second visit only the first visit's listeners exist. Install them once,
+	// and look up the current page's elements every time rather than caching them.
+	if (window.__breakoutFadeInstalled) return;
+	window.__breakoutFadeInstalled = true;
+
 	// 100vw includes the scrollbar's width, which makes .breakout overflow the
 	// visible page and creates a horizontal scrollbar. clientWidth doesn't, so
 	// measure it ourselves and drive .breakout's sizing from that instead.
@@ -161,36 +167,30 @@ h2 {
 		document.documentElement.style.setProperty('--viewport-width', document.documentElement.clientWidth + 'px');
 	}
 
-	setViewportWidth();
-	window.addEventListener('resize', setViewportWidth);
-
-	let bound = false;
-
-	function init() {
-		if (bound) return;
-
-		const breakouts = document.querySelectorAll('.breakout');
+	// .breakout spans the full width, so it can slide under the sticky left sidebar.
+	// Fade the sidebar while they overlap.
+	function updateFade() {
 		const sidebar = document.querySelector('.left-sidebar');
-		if (!breakouts.length || !sidebar) return;
+		if (!sidebar) return;
 
-		bound = true;
+		const sidebarRect = sidebar.getBoundingClientRect();
+		const overlapping = [...document.querySelectorAll('.breakout')].some((breakout) => {
+			const breakoutRect = breakout.getBoundingClientRect();
+			return breakoutRect.top < sidebarRect.bottom && breakoutRect.bottom > sidebarRect.top;
+		});
+		sidebar.classList.toggle('sidebar-faded', overlapping);
+	}
 
-		function updateFade() {
-			const sidebarRect = sidebar.getBoundingClientRect();
-			const overlapping = [...breakouts].some((breakout) => {
-				const breakoutRect = breakout.getBoundingClientRect();
-				return breakoutRect.top < sidebarRect.bottom && breakoutRect.bottom > sidebarRect.top;
-			});
-			sidebar.classList.toggle('sidebar-faded', overlapping);
-		}
-
-		window.addEventListener('scroll', updateFade, { passive: true });
-		window.addEventListener('resize', updateFade);
+	function update() {
+		setViewportWidth();
 		updateFade();
 	}
 
-	window.addEventListener('load', init);
-	document.addEventListener('astro:page-load', init);
+	window.addEventListener('scroll', updateFade, { passive: true });
+	window.addEventListener('resize', update);
+	window.addEventListener('load', update);
+	document.addEventListener('astro:page-load', update);
+	update();
 })();
 `}</script>
 
