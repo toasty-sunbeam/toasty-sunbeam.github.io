@@ -1,35 +1,69 @@
 /**
- * The sunbeam that comes in over the top-right of the home page frame and
- * lands on the masthead.
+ * Sunlight on the home page: a bank of parallel shafts coming in from the
+ * top right, and every box on the page standing in their way.
  *
  * It's a single fragment shader over the viewport, drawn as an ordinary
  * translucent overlay. Which direction it works in depends on the ground,
  * and that is the whole difference between the two schemes:
  *
- *   on paper  there is no headroom to add light to cream -- the first
- *             attempt at this used `screen` and was invisible -- so the
- *             shader lays a gentle cool shade over the page and cuts the
- *             shaft out of it. The paper never gets brighter than paper;
- *             everything around the beam gets dimmer, which is also how
- *             sunlight indoors actually reads.
- *   on ink    all the headroom in the world, so the beam is simply warm
+ *   on paper  there is no headroom to add light to cream, so the shader lays
+ *             a gentle cool shade over the page and cuts the shafts out of
+ *             it. The paper never gets brighter than paper; everything
+ *             around the light gets dimmer, which is also how sunlight
+ *             indoors actually reads.
+ *   on ink    all the headroom in the world, so the shafts are simply warm
  *             light laid over the page and there is no ambient shade at all.
  *
- * Both are the same shader with different numbers. Even the dust follows the
- * rule: a mote is more light, and which direction more light lies in depends
- * on the ground -- clearer than its surroundings on paper, brighter than them
- * on ink.
+ * The light is sunlight, so the shafts are parallel: one direction for the
+ * whole page, broken into many bands by whatever it came through on the way
+ * in. Those bands belong to the page rather than the room: they're laid out
+ * in document coordinates, so they scroll with everything else and a card
+ * always sits in the same patch of sun.
  *
- * Plain alpha rather than a blend mode: `mix-blend-mode` on a fixed element
- * comes unstuck from the viewport when the page scrolls in Chromium, leaving
- * a hard seam across the page at the old scroll offset.
+ * The boxes (cards, panels, the plate, the toggle) are blocks standing on the
+ * page. Their tops are all the same height, so they never shade one another;
+ * what they shade is the paper downstream of them. A point is in shadow when
+ * walking back toward the sun from it runs into a box. The shadow is darkest
+ * where it leaves the box, and softens and thins out with distance: the sun
+ * isn't a point, so the penumbra widens as it goes, and the haze scatters
+ * light back into it. The boxes are measured every frame, so the shadows ride
+ * along with them through hover nudges and the entrance flutter.
  *
- * What sells it as light rather than a gradient is the combination of a
- * soft-edged shaft that widens as it travels, streaks running its length from
- * an uneven aperture, a slow drift of haze, dust caught in it, and a brighter
- * pool where it lands. The landing point is measured from the masthead rather
- * than hardcoded, so the beam keeps finding the name at any width.
+ * The two faces of each box that look toward the sun, top and right, catch
+ * it: a thin bright rim right on the edge with a little bloom either side,
+ * stronger on the top, which the light meets more squarely. Only where a
+ * shaft is actually falling. The rim is on the box's top, the same height as
+ * every other box, so another box's shadow never reaches it -- the card below
+ * a card still catches the light along its top edge. Only the bloom that
+ * spills off onto the paper can be in shadow.
+ *
+ * Everything is drawn in page coordinates, so nothing in the picture depends
+ * on the scroll position -- which means the canvas doesn't have to follow the
+ * scroll at all. It's an ordinary absolutely positioned element in the page,
+ * a viewport tall plus some overscan above and below, and the browser scrolls
+ * it along with the boxes for free, on the compositor, perfectly in step. A
+ * fixed canvas redrawn from scrollY can't do that: browsers scroll off the
+ * main thread, so it's always a frame or so behind, and on Firefox that reads
+ * as the shadows juddering against the boxes. The canvas only moves when the
+ * scroll gets near the end of its overscan, and then it's moved and redrawn
+ * in the same frame, so the seam never shows.
+ *
+ * Plain alpha rather than a blend mode, as before: `mix-blend-mode` over a
+ * scrolling page comes unstuck in Chromium and leaves a hard seam.
  */
+
+const MAX_BOXES = 32;
+
+// How much canvas to keep above and below the viewport, as a fraction of its
+// height: enough that a quick flick doesn't outrun the next redraw.
+const OVERSCAN = 0.5;
+
+// The light is soft and the shader isn't cheap, so it's drawn at one canvas
+// pixel per CSS pixel even on a dense display, and the drift and dust, which
+// are slow, are animated at 30fps. Neither affects scrolling, which the
+// browser does on its own.
+const RESOLUTION = 1;
+const FRAME_MS = 1000 / 30;
 
 const VERTEX = `
 attribute vec2 aPosition;
@@ -44,20 +78,26 @@ precision highp float;
 precision mediump float;
 #endif
 
+#define MAX_BOXES ${MAX_BOXES}
+
 uniform vec2 uResolution;  // device pixels
 uniform float uScale;      // device pixels per CSS pixel
 uniform float uTime;
-uniform vec2 uSource;      // where the beam enters, in px, y down
-uniform vec2 uDir;         // unit vector along the beam, y down
-uniform vec2 uTarget;      // the middle of the name
-uniform float uReach;      // distance from source to target
-uniform float uHalfWidth;  // half the shaft's width at the target
+uniform vec2 uSize;        // viewport, CSS px
+uniform vec2 uOffset;      // where the canvas's top left is on the page
+uniform vec2 uDir;         // unit vector the light travels along, y down
+uniform vec4 uBoxes[MAX_BOXES]; // left, top, right, bottom, page px
+uniform int uBoxCount;
+uniform float uShadowReach; // how far a shadow carries before it's filled in
 uniform float uShade;      // deepest ambient shade; nothing on ink
 uniform vec3 uShadeColor;
-uniform float uLit;        // how much light the shaft lays down
+uniform float uLit;        // how much light a shaft lays down
 uniform vec3 uLitColor;
+uniform float uShadow;     // extra darkness laid down in a box's shadow
+uniform vec3 uShadowColor;
 uniform float uMoteLift;   // which way a mote carries, away from the ground
-uniform float uSpan;
+uniform float uGlow;       // how bright a sunlit edge gets
+uniform vec3 uGlowColor;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -82,72 +122,131 @@ float fbm(vec2 p) {
 	return v;
 }
 
+// How much of the sun one box hides from p. 0 when p is clear of it.
+float occlusion(vec2 p, vec4 box, vec2 perp) {
+	// The light runs down and to the left, so nothing above a box or to its
+	// right is in its shadow, and far enough below it the haze has filled the
+	// shadow back in. Most boxes are ruled out for most pixels right here.
+	if (p.y < box.y || p.x > box.z || p.y > box.w + 6.0 * uShadowReach) return 0.0;
+	vec2 center = (box.xy + box.zw) * 0.5;
+	vec2 halfSize = (box.zw - box.xy) * 0.5;
+	vec2 rel = p - center;
+
+	// The box as seen down the beam: an interval across it.
+	float extent = abs(halfSize.x * perp.x) + abs(halfSize.y * perp.y);
+	float across = dot(rel, perp);
+
+	// Distance back toward the sun until the ray meets the box, measured on
+	// the nearest ray that does meet it, so the penumbra outside the box's
+	// edge knows how far it has come too.
+	float c = clamp(across, -extent * 0.98, extent * 0.98);
+	vec2 q = center + perp * c + uDir * dot(rel, uDir);
+	vec2 inv = 1.0 / -uDir;
+	vec2 t1 = (box.xy - q) * inv;
+	vec2 t2 = (box.zw - q) * inv;
+	float tNear = max(min(t1.x, t2.x), min(t1.y, t2.y));
+	float tFar = min(max(t1.x, t2.x), max(t1.y, t2.y));
+	if (tFar < 0.0 || tNear > tFar) return 0.0; // the box is downstream
+	float t = max(tNear, 0.0);
+
+	// The sun's disc is a little wide, so the shadow's edge softens as it
+	// travels: crisp where it leaves the box, blurred a few hundred px on.
+	float blur = 1.5 + t * 0.09;
+	float covered = clamp((min(across + blur, extent) - max(across - blur, -extent)) / (2.0 * blur), 0.0, 1.0);
+	covered = smoothstep(0.0, 1.0, covered);
+
+	// And haze scatters light back in, so it thins out with distance.
+	float carry = exp(-t / uShadowReach);
+	return covered * carry;
+}
+
+// How strongly p sits on a sunlit edge of the box: its top and right faces,
+// each weighted by how squarely the light meets it.
+float rim(vec2 p, vec4 box) {
+	if (p.x < box.x - 8.0 || p.x > box.z + 8.0 || p.y < box.y - 8.0 || p.y > box.w + 8.0) return 0.0;
+	// Signed distance in from each lit edge: positive on the box, negative
+	// on the paper just outside it.
+	float dTop = p.y - box.y;
+	float dRight = box.z - p.x;
+	// Thin hot line on the edge, a softer spill onto the face, and a little
+	// bloom off it onto the paper.
+	vec2 d = vec2(dTop, dRight);
+	vec2 on = 0.85 * exp(-max(d, 0.0) / 1.2) + 0.3 * exp(-max(d, 0.0) / 7.0);
+	vec2 off = 0.4 * exp(min(d, 0.0) / 3.0);
+	vec2 profile = mix(off, on, step(0.0, d));
+	// Along each edge: fade in from the far end, and run on past the shared
+	// top-right corner a little so the corner catches both and glints.
+	float spanTop = smoothstep(box.x - 1.0, box.x + 14.0, p.x) * smoothstep(box.z + 6.0, box.z, p.x);
+	float spanRight = smoothstep(box.y - 6.0, box.y, p.y) * smoothstep(box.w + 1.0, box.w - 14.0, p.y);
+	// Lambert: the top's normal points up, the right's points right.
+	return max(uDir.y, 0.0) * profile.x * spanTop + max(-uDir.x, 0.0) * profile.y * spanRight;
+}
+
 void main() {
 	// gl_FragCoord is in device pixels; everything else here is measured from
 	// the layout, in CSS pixels. Convert once, up front.
-	vec2 p = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y) / uScale;
-	vec2 rel = p - uSource;
+	// And then onto the page: from here on, p is a point on the page.
+	vec2 p = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y) / uScale + uOffset;
 	vec2 perp = vec2(-uDir.y, uDir.x);
-	float along = dot(rel, uDir);
-	float across = dot(rel, perp);
-	float x = along / uReach;
 
-	float lit = 0.0;
-	float motes = 0.0;
+	// In the light's own frame, from the top right of the page: across picks
+	// the shaft, along runs down it.
+	vec2 origin = vec2(uSize.x, 0.0);
+	float across = dot(p - origin, perp);
+	float along = dot(p - origin, uDir);
+	float span = length(uSize);
 
-	if (along > 0.0) {
-		// The shaft widens as it travels, so the cross-section is measured in
-		// units of the local half-width.
-		// Sunlight is near enough to parallel that the shaft only flares a
-		// little over this distance. The edges wander slightly, the way they
-		// do when whatever the light came past isn't perfectly straight.
-		float width = uHalfWidth * (0.76 + 0.26 * x)
-			* (0.93 + 0.14 * fbm(vec2(x * 1.8, 7.0)));
-		float u = across / max(width, 1.0);
-		// A flat top with soft shoulders, rather than a bell: a shaft has
-		// edges, and a Gaussian never quite gets there.
-		float core = exp(-pow(abs(u), 2.8) * 1.7);
+	// The shafts. Whatever the light came through had an uneven run of gaps,
+	// so the bands are noise across the beam held steady along it: a coarse
+	// layer for the big gaps and a finer one that splits them into several.
+	float coarse = fbm(vec2(across * 0.006 + 11.0, along * 0.0006));
+	float fine = fbm(vec2(across * 0.028 + 3.0, along * 0.0015 + uTime * 0.004));
+	float gaps = smoothstep(0.42, 0.62, coarse) * (0.55 + 0.45 * smoothstep(0.35, 0.65, fine));
+	// Thin bright streaks inside each band, from the edges of the slats.
+	float streak = 0.7 + 0.5 * pow(fbm(vec2(across * 0.11, along * 0.002 + uTime * 0.01)), 1.6);
+	// Haze drifting through, coarser and slower.
+	float haze = 0.8 + 0.2 * fbm(vec2(across * 0.004 + 5.0, along * 0.003 - uTime * 0.05));
+	// A floor of direct light under the shafts, so a box's shadow still reads
+	// between them rather than only where a band happens to cross it.
+	float shaft = clamp((0.2 + 0.85 * gaps * streak) * haze, 0.0, 1.0);
 
-		// Full strength where it enters, thinning out well past the name.
-		float fade = smoothstep(0.0, 0.07, x) * (1.0 - 0.5 * smoothstep(0.2, 1.7, x));
-
-		// Streaks: an uneven aperture, so the variation runs across the shaft
-		// and holds along its length. This is most of what reads as sunlight,
-		// which means it needs enough frequency across to be several streaks
-		// rather than one soft gradient.
-		float streak = 0.34 + 0.82 * pow(fbm(vec2(u * 7.0, x * 0.55 + uTime * 0.012)), 1.4);
-		// Haze drifting through it, coarser and slower.
-		float haze = 0.82 + 0.18 * fbm(vec2(u * 0.7 + 5.0, x * 1.1 - uTime * 0.05));
-
-		// Enough gain that the brightest streaks reach unshaded paper, but not
-		// so much that everything clips there and the structure disappears.
-		float shaft = core * fade * streak * haze * 1.18;
-
-		// The pool where it lands, elongated along the beam.
-		vec2 rt = p - uTarget;
-		vec2 pool = vec2(dot(rt, uDir) / (uHalfWidth * 1.7), dot(rt, perp) / (uHalfWidth * 0.95));
-		float landing = exp(-dot(pool, pool) * 1.3) * 0.7;
-
-		// Dust caught in the light, drifting across it.
-		vec2 dp = p * 0.05 + vec2(uTime * 0.05, -uTime * 0.017);
-		vec2 cell = floor(dp);
-		vec2 frac = fract(dp);
-		float seed = hash(cell);
-		if (seed > 0.94) {
-			vec2 at = vec2(hash(cell + 1.7), hash(cell + 3.3));
-			motes = smoothstep(0.15, 0.0, length(frac - at))
-				* (0.45 + 0.55 * sin(uTime * 1.1 + seed * 60.0))
-				* core * fade;
+	// The boxes. Their tops are lit like everything else; it's only the paper
+	// around them that takes their shadows, so on a box there's nothing more
+	// to work out once the rim is known.
+	float shadow = 0.0;
+	float edge = 0.0;
+	bool onTop = false;
+	for (int i = 0; i < MAX_BOXES; i++) {
+		if (i >= uBoxCount) break;
+		vec4 box = uBoxes[i];
+		edge = max(edge, rim(p, box));
+		if (p.x >= box.x && p.x <= box.z && p.y >= box.y && p.y <= box.w) {
+			onTop = true;
+			continue;
 		}
+		if (!onTop) shadow = 1.0 - (1.0 - shadow) * (1.0 - occlusion(p, box, perp));
+	}
+	if (onTop) shadow = 0.0;
+	float glint = clamp(edge * shaft * (1.0 - shadow), 0.0, 1.0);
 
-		lit = clamp(shaft + landing * core * fade, 0.0, 1.0);
+	float lit = shaft * (1.0 - shadow);
+
+	// Dust caught in the light, drifting across it.
+	float motes = 0.0;
+	vec2 dp = p * 0.05 + vec2(uTime * 0.05, -uTime * 0.017);
+	vec2 cell = floor(dp);
+	vec2 frac = fract(dp);
+	float seed = hash(cell);
+	if (seed > 0.94) {
+		vec2 at = vec2(hash(cell + 1.7), hash(cell + 3.3));
+		motes = smoothstep(0.15, 0.0, length(frac - at))
+			* (0.45 + 0.55 * sin(uTime * 1.1 + seed * 60.0))
+			* gaps * (1.0 - shadow);
 	}
 
-	// Ambient shade, deepening with distance from where the light comes in.
-	// On paper it's cool, but only a little: the ground is warm cream and too
-	// much blue in the shade turns the whole page gray. On ink uShade is 0 and
-	// this falls away to nothing.
-	float away = clamp(length(p - uSource) / uSpan, 0.0, 1.0);
+	// Ambient shade, deepening away from the top of the page. On ink
+	// uShade is 0 and this falls away to nothing.
+	float away = clamp(length(p - origin) / (span * 1.15), 0.0, 1.0);
 	float shadeAlpha = uShade * (0.72 + 0.28 * away);
 
 	float alpha = mix(shadeAlpha, uLit, lit);
@@ -158,8 +257,21 @@ void main() {
 	alpha = clamp(alpha + motes * uMoteLift, 0.0, 1.0);
 	color = mix(color, vec3(1.0, 0.97, 0.90), motes * 0.55);
 
-	gl_FragColor = vec4(color * alpha, alpha);
+	// The shadow itself, laid over the top: taking the light away isn't enough
+	// on its own, because outside the shafts there was little to take.
+	vec4 premul = vec4(color * alpha, alpha);
+	float dark = shadow * uShadow;
+	premul = vec4(uShadowColor * dark, dark) + premul * (1.0 - dark);
+
+	// And the sunlit edges, over everything.
+	float glow = glint * uGlow;
+	premul = vec4(uGlowColor * glow, glow) + premul * (1.0 - glow);
+
+	gl_FragColor = premul;
 }`;
+
+// What casts a shadow. The frame isn't here: it's the page itself.
+const BOXES = '.deco-card, .deco-panel, .deco-plate, .deco-theme-toggle';
 
 interface Running {
 	refresh(): void;
@@ -171,7 +283,11 @@ interface Ground {
 	shadeColor: [number, number, number];
 	lit: number;
 	litColor: [number, number, number];
+	shadow: number;
+	shadowColor: [number, number, number];
 	moteLift: number;
+	glow: number;
+	glowColor: [number, number, number];
 }
 
 const PAPER: Ground = {
@@ -179,20 +295,31 @@ const PAPER: Ground = {
 	shadeColor: [0.22, 0.26, 0.38],
 	lit: 0.1,
 	litColor: [1.0, 0.93, 0.76],
+	shadow: 0.26,
+	shadowColor: [0.16, 0.18, 0.28],
 	moteLift: -0.12,
+	// Paper can't get brighter, so a sunlit edge goes gold instead.
+	glow: 0.45,
+	glowColor: [1.0, 0.8, 0.42],
 };
 
-// 0.21 is not a taste decision: the beam brightens the ground it crosses, and
-// above about 0.22 the dimmed text on a post card stops clearing 4.5:1 where
-// the shaft passes over one. The motes go past that ceiling at their centers,
-// which is a two-pixel point drifting through the shaft rather than anything
-// text sits on.
+// 0.21 is not a taste decision: the light brightens the ground it crosses,
+// and above about 0.22 the dimmed text on a post card stops clearing 4.5:1
+// where a shaft passes over one. The motes go past that ceiling at their
+// centers, which is a two-pixel point drifting through a shaft rather than
+// anything text sits on. Shadows only ever fall on the paper between boxes,
+// never on a card's text, and the edge glow stays within a few px of the
+// border, inside the cards' padding.
 const INK: Ground = {
 	shade: 0,
 	shadeColor: [0, 0, 0],
 	lit: 0.21,
 	litColor: [1.0, 0.86, 0.62],
+	shadow: 0.55,
+	shadowColor: [0.0, 0.0, 0.02],
 	moteLift: 0.16,
+	glow: 0.6,
+	glowColor: [1.0, 0.88, 0.62],
 };
 
 function onPaper(): boolean {
@@ -208,6 +335,7 @@ function compile(gl: WebGLRenderingContext, type: number, source: string) {
 	gl.shaderSource(shader, source);
 	gl.compileShader(shader);
 	if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+		console.warn('sunbeam:', gl.getShaderInfoLog(shader));
 		gl.deleteShader(shader);
 		return null;
 	}
@@ -250,110 +378,199 @@ function start(root: HTMLElement): Running | null {
 	const uResolution = uniform('uResolution');
 	const uScale = uniform('uScale');
 	const uTime = uniform('uTime');
-	const uSource = uniform('uSource');
+	const uSize = uniform('uSize');
 	const uDir = uniform('uDir');
-	const uTarget = uniform('uTarget');
-	const uReach = uniform('uReach');
-	const uHalfWidth = uniform('uHalfWidth');
+	const uBoxes = uniform('uBoxes');
+	const uBoxCount = uniform('uBoxCount');
+	const uShadowReach = uniform('uShadowReach');
 	const uShade = uniform('uShade');
 	const uShadeColor = uniform('uShadeColor');
 	const uLit = uniform('uLit');
 	const uLitColor = uniform('uLitColor');
+	const uShadow = uniform('uShadow');
+	const uShadowColor = uniform('uShadowColor');
 	const uMoteLift = uniform('uMoteLift');
-	const uSpan = uniform('uSpan');
+	const uGlow = uniform('uGlow');
+	const uGlowColor = uniform('uGlowColor');
+	const uOffset = uniform('uOffset');
 
-	let width = 0;
+	// The light's layer spans the whole page, so the canvas inside it can sit
+	// anywhere on the page and scroll with it. The layer is positioned inside
+	// .deco-home, so it's moved back out to the page's top left from there.
+
+	let width = 0;     // viewport, without the scrollbar
 	let height = 0;
+	let pageHeight = 0;
+	let tall = 0;      // canvas height, CSS px
+	let top = -1;      // where the canvas sits on the page
+	let reach = 0;
+	const boxData = new Float32Array(MAX_BOXES * 4);
 
 	function layout() {
-		width = Math.max(1, Math.round(window.innerWidth));
-		height = Math.max(1, Math.round(window.innerHeight));
-		const scale = Math.min(window.devicePixelRatio || 1, 2);
-		canvas.width = Math.round(width * scale);
-		canvas.height = Math.round(height * scale);
+		// clientWidth, not innerWidth: innerWidth counts a classic scrollbar,
+		// and a canvas sized to it gets squeezed into the space beside one,
+		// pulling everything right of center out of line with the boxes.
+		const docEl = document.documentElement;
+		width = Math.max(1, docEl.clientWidth);
+		height = Math.max(1, docEl.clientHeight);
+
+		// Size the layer to the page. It's taken out of the way first so it
+		// isn't measuring itself.
+		root.style.height = '0px';
+		pageHeight = Math.max(docEl.scrollHeight, height);
+		const home = root.offsetParent instanceof HTMLElement ? root.offsetParent : document.body;
+		const at = home.getBoundingClientRect();
+		root.style.left = `${-(at.left + window.scrollX)}px`;
+		root.style.top = `${-(at.top + window.scrollY)}px`;
+		root.style.width = `${width}px`;
+		root.style.height = `${pageHeight}px`;
+
+		tall = Math.min(pageHeight, Math.round(height * (1 + 2 * OVERSCAN)));
+		canvas.style.height = `${tall}px`;
+		canvas.width = Math.round(width * RESOLUTION);
+		canvas.height = Math.round(tall * RESOLUTION);
 		gl.viewport(0, 0, canvas.width, canvas.height);
+		top = -1;
 
-		// Aim at the name, slightly left of its center so the light falls
-		// across it rather than stopping in the middle of it. The canvas is
-		// fixed to the viewport, so the target is measured as though the page
-		// were scrolled to the top: the light stays where it is in the room
-		// while the page moves past it.
-		const name = document.querySelector('.deco-masthead');
-		let target = { x: width * 0.2, y: height * 0.28 };
-		let halfWidth = height * 0.14;
-		if (name) {
-			const box = name.getBoundingClientRect();
-			target = {
-				x: box.left + box.width * 0.42,
-				y: box.top + window.scrollY + box.height * 0.5,
-			};
-			halfWidth = Math.min(Math.max(box.height * 0.7, 70), 190);
-		}
-
-		// The beam comes over the top-right corner and rakes across to the
-		// name, so the direction falls out of those two points rather than
-		// being fixed: the name sits high on the page, and any angle steep
-		// enough to look like a shaft would have entered somewhere else
-		// entirely.
-		const entry = { x: width * 0.94, y: -height * 0.14 };
-		const run = { x: target.x - entry.x, y: target.y - entry.y };
-		const reach = Math.max(1, Math.hypot(run.x, run.y));
-		const dir = { x: run.x / reach, y: run.y / reach };
+		// Down and to the left, steep enough to read as sun through a high
+		// window and shallow enough that the shadows fall into the gutters
+		// beside the boxes rather than only under them.
+		const dir = { x: -0.62, y: 1 };
+		const length = Math.hypot(dir.x, dir.y);
+		reach = Math.min(Math.max(width * 0.16, 90), 220);
 
 		gl.uniform2f(uResolution, canvas.width, canvas.height);
-		gl.uniform1f(uScale, scale);
-		gl.uniform2f(uSource, entry.x, entry.y);
-		gl.uniform2f(uDir, dir.x, dir.y);
-		gl.uniform2f(uTarget, target.x, target.y);
-		gl.uniform1f(uReach, reach);
-		gl.uniform1f(uHalfWidth, halfWidth);
-		gl.uniform1f(uSpan, Math.hypot(width, height) * 1.15);
+		gl.uniform1f(uScale, RESOLUTION);
+		gl.uniform2f(uSize, width, height);
+		gl.uniform2f(uDir, dir.x / length, dir.y / length);
+		gl.uniform1f(uShadowReach, reach);
 
 		const ground = onPaper() ? PAPER : INK;
 		gl.uniform1f(uShade, ground.shade);
 		gl.uniform3fv(uShadeColor, ground.shadeColor);
 		gl.uniform1f(uLit, ground.lit);
 		gl.uniform3fv(uLitColor, ground.litColor);
+		gl.uniform1f(uShadow, ground.shadow);
+		gl.uniform3fv(uShadowColor, ground.shadowColor);
 		gl.uniform1f(uMoteLift, ground.moteLift);
+		gl.uniform1f(uGlow, ground.glow);
+		gl.uniform3fv(uGlowColor, ground.glowColor);
+	}
+
+	// Keep the canvas around the viewport. It's re-centered only when the
+	// viewport has used up half the overscan on one side, and reports whether
+	// it moved, because then it has to be redrawn this frame.
+	function place(): boolean {
+		const scroll = window.scrollY;
+		const slack = height * OVERSCAN * 0.5;
+		const ceiling = Math.max(0, pageHeight - tall);
+		const clear = top >= 0
+			&& (scroll - top >= slack || top === 0)
+			&& (top + tall - (scroll + height) >= slack || top === ceiling);
+		if (clear) return false;
+		top = Math.round(Math.min(Math.max(scroll - height * OVERSCAN, 0), ceiling));
+		canvas.style.transform = `translateY(${top}px)`;
+		gl.uniform2f(uOffset, 0, top);
+		return true;
+	}
+
+	// Where the boxes are right now, on the page. Anything whose shadow can't
+	// reach the canvas is left out; the light comes from the top right, so
+	// that's a margin above and to the right, and none below or left.
+	function measure() {
+		const margin = reach * 6;
+		const sx = window.scrollX;
+		const sy = window.scrollY;
+		let count = 0;
+		for (const el of document.querySelectorAll(BOXES)) {
+			if (count >= MAX_BOXES) break;
+			const box = el.getBoundingClientRect();
+			if (box.width < 1 || box.height < 1) continue;
+			const y0 = box.top + sy;
+			const y1 = box.bottom + sy;
+			if (y1 < top - margin || y0 > top + tall) continue;
+			boxData.set([box.left + sx, y0, box.right + sx, y1], count * 4);
+			count++;
+		}
+		gl.uniform4fv(uBoxes, boxData);
+		gl.uniform1i(uBoxCount, count);
 	}
 
 	const still = window.matchMedia('(prefers-reduced-motion: reduce)');
 	let frame = 0;
-	const visible = true;
+	let pending = 0;
+	let last = -Infinity;
 	const started = performance.now();
 
 	function draw(now: number) {
+		place();
+		measure();
 		gl.uniform1f(uTime, (now - started) / 1000);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
+		last = now;
 	}
 
 	function tick(now: number) {
-		draw(now);
+		// A move can't wait for the next animation frame: the canvas has to be
+		// redrawn in the same frame it lands in.
+		if (place() || now - last >= FRAME_MS - 2) draw(now);
 		frame = requestAnimationFrame(tick);
+	}
+
+	function animating() {
+		return !still.matches && !document.hidden;
 	}
 
 	function play() {
 		cancelAnimationFrame(frame);
-		if (still.matches || document.hidden || !visible) {
+		if (!animating()) {
 			draw(performance.now());
 			return;
 		}
 		frame = requestAnimationFrame(tick);
 	}
 
-	layout();
+	// Held still, nothing drifts, but a hover can still nudge a card, and a
+	// long scroll can still run the canvas out of overscan.
+	function nudge() {
+		if (animating() || pending) return;
+		pending = requestAnimationFrame((now) => {
+			pending = 0;
+			draw(now);
+		});
+	}
+
+	function onScroll() {
+		if (animating() || pending) return;
+		pending = requestAnimationFrame((now) => {
+			pending = 0;
+			if (place()) draw(now);
+		});
+	}
+
+	function relayout() {
+		layout();
+		if (!animating()) draw(performance.now());
+	}
+
+	// Live first: that's what takes the layer out of fixed positioning, and
+	// layout measures it where it will be.
 	root.classList.add('is-live');
+	layout();
 	play();
 
-	const resizeObserver = new ResizeObserver(() => {
-		layout();
-		if (still.matches || document.hidden || !visible) draw(performance.now());
-	});
+	// The page's own size changes with its content, the viewport's with the
+	// window; either one moves the layer.
+	const resizeObserver = new ResizeObserver(relayout);
 	resizeObserver.observe(document.documentElement);
+	window.addEventListener('resize', relayout);
 
 	const onVisibility = () => play();
 	document.addEventListener('visibilitychange', onVisibility);
 	still.addEventListener('change', play);
+	window.addEventListener('scroll', onScroll, { passive: true });
+	document.addEventListener('pointerover', nudge);
+	document.addEventListener('pointerout', nudge);
 
 	return {
 		refresh() {
@@ -362,13 +579,19 @@ function start(root: HTMLElement): Running | null {
 		},
 		stop() {
 			cancelAnimationFrame(frame);
+			cancelAnimationFrame(pending);
 			resizeObserver.disconnect();
 			document.removeEventListener('visibilitychange', onVisibility);
 			still.removeEventListener('change', play);
+			window.removeEventListener('scroll', onScroll);
+			window.removeEventListener('resize', relayout);
+			document.removeEventListener('pointerover', nudge);
+			document.removeEventListener('pointerout', nudge);
 			root.classList.remove('is-live');
+			root.removeAttribute('style');
 			// Free the GPU memory, then swap in a fresh canvas. A lost context
 			// stays lost -- getContext hands the same dead one back -- so
-			// without this, toggling to dark and back leaves the beam gone.
+			// without this, toggling to dark and back leaves the light gone.
 			gl.getExtension('WEBGL_lose_context')?.loseContext();
 			canvas.replaceWith(document.createElement('canvas'));
 		},
@@ -387,7 +610,7 @@ function sync() {
 	const root = document.querySelector('.deco-sunbeam');
 	if (!(root instanceof HTMLElement)) return;
 	// If WebGL isn't available the element keeps its CSS beam, which is the
-	// same shape without the volume.
+	// same light without the volume or the shadows.
 	running = start(root);
 }
 
