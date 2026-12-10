@@ -1,22 +1,26 @@
 ---
 /**
- * The light/dark switch. The click is handled by the delegated listener in
- * MainLayout's head script, so this is markup only and works anywhere on the
- * page.
+ * The light/dark switch: a track with the sun at one end and the moon at the
+ * other, and a gold frame that slides to whichever scheme you're in. The
+ * click is handled by the delegated listener in MainLayout's head script,
+ * so this is markup only and works anywhere on the page.
  *
- * Both icons are in the DOM and CSS shows one; the visible icon is the scheme
- * you're in, not the one you'd switch to. The label says what the button does
- * either way round, so it doesn't have to be kept in sync with the state.
+ * Where the frame sits is pure CSS, from the same rules that pick the
+ * palette, so it's right before any script runs. aria-checked (on means
+ * dark) has to be set by script; the head script keeps it in step.
  */
 ---
 
 <button
 	type="button"
+	role="switch"
+	aria-checked="true"
 	class="deco-theme-toggle"
 	data-theme-toggle
-	title="Switch between light and dark"
-	aria-label="Switch between light and dark"
+	title="Dark mode"
+	aria-label="Dark mode"
 >
+	<span class="deco-theme-toggle__knob" aria-hidden="true"></span>
 	<svg
 		class="deco-theme-toggle__icon deco-theme-toggle__icon--sun"
 		viewBox="0 0 24 24"

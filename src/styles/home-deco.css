@@ -41,17 +41,17 @@
 /* =====================================================================
    The sunbeam
 
-   Comes in over the top right and lands on the masthead. The shading is a
-   fragment shader (scripts/sunbeam.ts) drawn across the viewport, in both
+   A bank of parallel shafts coming in over the top right, with every box on
+   the page casting a shadow down-left across the paper. The shading is a
+   fragment shader (scripts/sunbeam.ts) drawn over the page, in both
    schemes -- what changes is the direction it works in. On ink it lays warm
    light over the page. On paper there is no headroom to add light to cream,
-   so it lays a gentle shade over the page and cuts the shaft out of it
-   instead. Fixed rather than scrolled: the light stays where it is in the
-   room while the page moves past it.
+   so it lays a gentle shade over the page and cuts the shafts out of it
+   instead. The light belongs to the page and scrolls with it.
 
-   No `mix-blend-mode` anywhere here: on a fixed element it comes unstuck
-   from the viewport when the page scrolls in Chromium, leaving a hard seam
-   across the page. Plain translucent overlay instead.
+   No `mix-blend-mode` anywhere here: over a scrolling page it comes unstuck
+   in Chromium, leaving a hard seam across the page. Plain translucent
+   overlay instead.
 
    The gradients below are the shape without the volume, for no JavaScript,
    no WebGL, or a context that failed to come up: one run perpendicular to
@@ -79,12 +79,23 @@
 	height: 100%;
 }
 
-.deco-sunbeam.is-live {
+/* Live, the layer stops being fixed: it spans the whole page (the script
+   sets its box) and the canvas inside it sits around the viewport and
+   scrolls with the page, so the browser keeps light and boxes in step. */
+/* :root so it outranks the paper fallbacks below, which are scoped to
+   html[data-theme] and would otherwise stretch over the whole page. */
+:root .deco-sunbeam.is-live {
+	position: absolute;
+	inset: auto;
 	background-image: none;
 }
 
 .deco-sunbeam.is-live canvas {
 	display: block;
+	position: absolute;
+	top: 0;
+	left: 0;
+	will-change: transform;
 }
 
 @media (prefers-color-scheme: light) {
@@ -125,6 +136,18 @@ html[data-theme='light'] .deco-sunbeam {
 	line-height: 1.05;
 	color: var(--deco-metal-em);
 	text-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+	/* The name sizes itself to this column, which is anywhere from 200 to
+	   300px wide beside the posts. */
+	container-type: inline-size;
+}
+
+/* One line, always: at full size where the column has room, and shrunk to
+   fit it where it hasn't. "James Harris" in Rosario Light is 5.33em wide;
+   5.45 leaves a hair of slack for the fallback font. */
+.deco-masthead__name {
+	display: block;
+	white-space: nowrap;
+	font-size: min(clamp(2rem, 7vw, 3rem), 100cqi / 5.45);
 }
 
 /* Triple rule under the name: heavy, hairline, short hairline. */
@@ -310,7 +333,7 @@ html[data-theme='light'] .deco-sunbeam {
 		color-mix(in oklab, var(--deco-accent) 12%, transparent) 0%,
 		transparent 45%);
 	color: var(--deco-text);
-	transition: margin 0.25s ease, background-color 0.25s ease;
+	transition: transform 0.25s ease, background-color 0.25s ease;
 }
 
 /* The corners at each end of the left edge, flush in the corner. */
@@ -335,8 +358,10 @@ html[data-theme='light'] .deco-sunbeam {
 	border-top: 1px solid var(--deco-accent);
 }
 
+/* A slide, not a margin: margin-left would narrow the card from the left
+   and leave its right edge -- and the sunlight on it -- where it was. */
 .deco-home .hover-card:hover .deco-card {
-	margin-left: 3px;
+	transform: translateX(3px);
 	background-color: var(--deco-surface-lift);
 }
 
@@ -361,9 +386,13 @@ html[data-theme='light'] .deco-sunbeam {
 	color: var(--deco-text-dim);
 }
 
+/* Tags take the date's color rather than gold: the gold catches the sunbeams,
+   and a glinting chip on every card pulls the eye from the titles. */
 .deco-card__meta .deco-tag {
 	font-size: 0.68rem;
 	letter-spacing: 0.15em;
+	color: var(--deco-text-dim);
+	border-color: color-mix(in oklab, var(--deco-text-dim) 55%, transparent);
 }
 
 .deco-card p {
