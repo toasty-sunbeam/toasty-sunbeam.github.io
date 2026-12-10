@@ -434,7 +434,7 @@ void main() {
 }`;
 
 // Gold drawn as a plain border all the way round.
-const OUTLINED = '.deco-frame, .deco-theme-toggle, .deco-tag';
+const OUTLINED = '.deco-frame, .deco-theme-toggle';
 
 // What casts a shadow. The frame isn't here: it's the page itself.
 const BOXES = '.deco-card, .deco-panel, .deco-plate, .deco-theme-toggle';
@@ -1153,8 +1153,8 @@ function start(root: HTMLElement): Running | null {
 	// Bring the cached light up to date, doing as little as it can.
 	function update() {
 		if (whole || movedFrom >= 0 || dirty) {
-			// The gold can't have moved without one of these: the tags ride on
-			// the cards, and the rest is fixed to the page.
+			// The gold can't have moved without one of these. It's all fixed
+			// to the page, so this is cautious, but it's cheap.
 			updateLight();
 			drawGold();
 		}

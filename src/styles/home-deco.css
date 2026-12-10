@@ -374,9 +374,13 @@ html[data-theme='light'] .deco-sunbeam {
 	color: var(--deco-text-dim);
 }
 
+/* Tags take the date's color rather than gold: the gold catches the sunbeams,
+   and a glinting chip on every card pulls the eye from the titles. */
 .deco-card__meta .deco-tag {
 	font-size: 0.68rem;
 	letter-spacing: 0.15em;
+	color: var(--deco-text-dim);
+	border-color: color-mix(in oklab, var(--deco-text-dim) 55%, transparent);
 }
 
 .deco-card p {
