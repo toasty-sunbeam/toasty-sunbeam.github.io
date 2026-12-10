@@ -55,7 +55,8 @@
 
    The gradients below are the shape without the volume, for no JavaScript,
    no WebGL, or a context that failed to come up: one run perpendicular to
-   the beam: a warm band and nothing else. The script adds `is-live` once
+   the beam. On ink that's a warm band and nothing else; on paper it's shade
+   at both ends and clear through the middle. The script adds `is-live` once
    the shader is running, which puts them away.
    ===================================================================== */
 
@@ -81,7 +82,9 @@
 /* Live, the layer stops being fixed: it spans the whole page (the script
    sets its box) and the canvas inside it sits around the viewport and
    scrolls with the page, so the browser keeps light and boxes in step. */
-.deco-sunbeam.is-live {
+/* :root so it outranks the paper fallbacks below, which are scoped to
+   html[data-theme] and would otherwise stretch over the whole page. */
+:root .deco-sunbeam.is-live {
 	position: absolute;
 	inset: auto;
 	background-image: none;
@@ -93,6 +96,31 @@
 	top: 0;
 	left: 0;
 	will-change: transform;
+}
+
+@media (prefers-color-scheme: light) {
+
+	html:not([data-theme='dark']) .deco-sunbeam {
+		background-image: linear-gradient(164deg,
+			rgba(56, 66, 97, 0.11) 0%,
+			rgba(56, 66, 97, 0.11) 26%,
+			rgba(56, 66, 97, 0) 38%,
+			rgba(255, 238, 205, 0.16) 44%,
+			rgba(56, 66, 97, 0) 50%,
+			rgba(56, 66, 97, 0.11) 62%,
+			rgba(56, 66, 97, 0.13) 100%);
+	}
+}
+
+html[data-theme='light'] .deco-sunbeam {
+	background-image: linear-gradient(164deg,
+		rgba(56, 66, 97, 0.11) 0%,
+		rgba(56, 66, 97, 0.11) 26%,
+		rgba(56, 66, 97, 0) 38%,
+		rgba(255, 238, 205, 0.16) 44%,
+		rgba(56, 66, 97, 0) 50%,
+		rgba(56, 66, 97, 0.11) 62%,
+		rgba(56, 66, 97, 0.13) 100%);
 }
 
 /* =====================================================================
